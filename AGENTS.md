@@ -1,0 +1,180 @@
+# AGENTS.md
+
+Guidance for AI coding agents working in **uFramework**.
+
+## Project Overview
+
+**uFramework** is a minimal, secure PHP 8.5+ MVC framework (`jefr26/uframework`, license `MPL-2.0`).
+
+- **PHP**: `^8.5` (strict types required in every PHP file)
+- **Database**: `doctrine/dbal` `^4.6`
+- **Templates**: `twig/twig` `^3.31`
+- **Validation**: `respect/validation` `^3.1`
+- **Environment**: `symfony/dotenv` `^8.2`
+- **Dev Tooling**: `phpunit/phpunit` `^13.5`, `phpstan/phpstan` `^2.4` (level 8), `squizlabs/php_codesniffer` `^4.0` (PSR-12)
+
+## Directory Layout & Namespaces
+
+PSR-4 autoloading in `composer.json`:
+
+- `Core/` → `Core\`
+  - `Application.php`: Front-controller URL router and action dispatcher (`start_app()`).
+  - `Controller.php`: Abstract base controller (`view()`, `json()`, `redirect()`, `csrfToken()`, `verifyCsrf()`, `validate()`).
+  - `Model.php`: Doctrine DBAL 4 connection loader & connection cache (`DB_*` / `DB_<NAME>_*`).
+  - `View.php`: Twig 3 renderer (`Application/Views/*.twig`, `cache/`, `csrf_token()` Twig function).
+  - `Env.php`: `symfony/dotenv` wrapper (`load()`, `boot()`, `get()`, `getInt()`, `getBool()`).
+  - `Csrf.php`: Constant-time CSRF token management (`token()`, `regenerate()`, `verify()`).
+  - `Validator.php`: `Respect\Validation` 3 wrapper (`rule()`, `validate()`).
+  - `HttpMethod.php`: PHP 8 attribute `#[HttpMethod([...])]` to restrict controller actions by HTTP verb.
+- `Application/` → `Application\`
+  - `Controllers/`: Controllers extending `Core\Controller` (`DefaultController`, `ErrorController`).
+  - `Models/`: Models extending `Core\Model` (`TestModel`).
+  - `Views/`: Twig templates (`layout.twig`, `home/index.twig`, `errors/404.twig`, `errors/500.twig`).
+- `Libs/` → `Libs\` (optional custom libraries).
+- `public/`: Web document root (`index.php`, `.htaccess`, static assets).
+- `tests/` → `Tests\` (PHPUnit test suite + `tests/bootstrap.php`).
+
+## Request Lifecycle & Routing
+
+1. `public/index.php` converts PHP errors into `\ErrorException`, loads `.env` via `Core\Env::boot(ROOT . '.env')`, sets `ENVIRONMENT` (`APP_ENV`, defaults to `'development'`), builds safe `URL` constants (validating `HTTP_HOST`), sends security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Content-Security-Policy`, `Permissions-Policy`, and `Strict-Transport-Security` on HTTPS), and runs `(new Core\Application())->start_app()`.
+2. `Core\Application::splitUrl()` parses `REQUEST_URI` path (ignoring query strings) into:
+   - Controller: `ucfirst($segment0) . 'Controller'` in `Application\Controllers\` (defaults to `DefaultController`).
+   - Action: `$segment1` (defaults to `index`; numeric segments are prefixed with `_`, e.g., `/error/404` → `ErrorController::_404()`).
+   - Params: remaining path segments passed positionally to the action.
+3. Security checks in `Core\Application::invokeAction()`:
+   - Rejects invalid controller/action names (alphanumeric/underscore only; blocks path traversal).
+   - Blocks `__*` magic methods, non-public methods, and methods declared on `Core\Application` or `Core\Controller`.
+   - Enforces `#[HttpMethod([...])]` attributes (returns `405 Method Not Allowed` with `Allow` header on mismatch).
+   - Missing routes or insufficient required parameters invoke `ErrorController::_404()` directly with HTTP `404` (no 302 redirect loop).
+
+## How to Use & Extend
+
+### Create a Controller
+
+Place `<Name>Controller.php` in `Application/Controllers/` extending `Core\Controller`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace Application\Controllers;
+
+use Core\Controller;
+use Core\HttpMethod;
+use Core\Validator;
+
+class UserController extends Controller
+{
+    #[HttpMethod(['GET', 'HEAD'])]
+    public function show(string $id): void
+    {
+        $this->view('users/show', ['id' => $id]);
+    }
+
+    #[HttpMethod(['POST'])]
+    public function store(): void
+    {
+        if (!$this->verifyCsrf()) {
+            $this->json(['error' => 'Invalid CSRF token'], 403);
+            return;
+        }
+
+        $errors = $this->validate($_POST, [
+            'email' => Validator::rule()->email(),
+            'name' => Validator::rule()->stringType()->notBlank(),
+        ]);
+
+        if ($errors !== []) {
+            $this->json(['errors' => $errors], 422);
+            return;
+        }
+
+        $this->redirect('user/show/1');
+    }
+}
+```
+
+### Create a Model (Doctrine DBAL 4)
+
+Extend `Core\Model` and use DBAL 4 QueryBuilder methods (`executeQuery()`, `executeStatement()`, `fetchAssociative()`, `fetchAllAssociative()` — **do not** use removed DBAL 2/3 `execute()` or `fetch(\PDO::FETCH_OBJ)`):
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace Application\Models;
+
+use Core\Model;
+
+class UserModel extends Model
+{
+    public function __construct()
+    {
+        parent::__construct('default'); // uses DB_* env vars; 'analytics' uses DB_ANALYTICS_*
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function all(): array
+    {
+        assert($this->db !== null);
+
+        return $this->db->createQueryBuilder()
+            ->select('id', 'name')
+            ->from('users')
+            ->executeQuery()
+            ->fetchAllAssociative();
+    }
+}
+```
+
+### Create a View (Twig 3)
+
+Add `.twig` templates under `Application/Views/`. Templates extend `layout.twig`, have HTML auto-escaping enabled, and receive `{{ url }}` plus the `{{ csrf_token() }}` function.
+
+### Configuration via `.env`
+
+All configuration lives in `.env` (see `.env.example`):
+
+- `APP_ENV`: `development` or `production` (production disables `display_errors` and renders `errors/500.twig`).
+- `DB_DRIVER`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, `DB_CHARSET`, `DB_PATH`, `DB_MEMORY`.
+- Named connections: `DB_<UPPER_NAME>_*` (e.g., `DB_ANALYTICS_DRIVER`).
+- `MAIL_*`: Mail settings.
+
+There is no YAML config directory; do not reintroduce `config/*.yml`.
+
+## Coding Standards & Quality Gates
+
+- Every PHP file **must** include `declare(strict_types=1);` (placed after any file-level docblock per PSR-12).
+- Keep all code compliant with **PSR-12** (`phpcs.xml`) and **PHPStan level 8** (`phpstan.neon`).
+- **Security rules**:
+  - Never interpolate raw `$_SERVER['HTTP_HOST']` or unescaped user input into headers or HTML.
+  - Keep `cache/` directory permissions at `0755` (never `0777`) and never commit `.env` or `cache/`.
+  - Always use `Controller::redirect()` for redirects (blocks external open redirects and CRLF injection).
+  - Always protect state-changing actions with `#[HttpMethod(['POST'])]` (or `PUT`/`PATCH`/`DELETE`) and `verifyCsrf()`.
+- Note on **Respect\Validation 3**: rules use `ValidatorBuilder::init()` / `Validator::rule()`, `notBlank()` (not `notEmpty()`), `isValid()` / `validate()` returning `ResultQuery` (`hasFailed()`, `getMessage()`).
+
+## Essential Commands
+
+Run before finishing any change:
+
+```bash
+composer validate --strict
+composer check
+```
+
+`composer check` runs:
+1. `composer lint` — `php -l` syntax check across `Core`, `Application`, `public`, `tests`
+2. `composer phpstan` — PHPStan level 8 static analysis
+3. `composer cs` — PHP_CodeSniffer PSR-12 check (`composer cs-fix` auto-fixes)
+4. `composer test` — PHPUnit 13 test suite
+5. `composer audit` — Dependency vulnerability audit
+
+To run the local dev server:
+
+```bash
+composer serve
+```

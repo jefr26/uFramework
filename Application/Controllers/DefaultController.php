@@ -1,4 +1,5 @@
 <?php
+
 /**
  * uFramework - Simple and Minimal PHP framework
  *
@@ -8,28 +9,24 @@
  * @license https://choosealicense.com/licenses/mpl-2.0/ Mozilla Public License 2.0
  */
 
+declare(strict_types=1);
+
 namespace Application\Controllers;
 
-use Core\Application;
-use Application\Models\TestModel;
+use Core\Controller;
+use Core\HttpMethod;
 
 /**
  * Default controller
  */
-class DefaultController extends Application
+class DefaultController extends Controller
 {
-
-    public function index()
+    #[HttpMethod(['GET', 'HEAD'])]
+    public function index(): void
     {
-
-        echo '<pre>';
-        echo 'Hello World!';
-
-        echo "\n";
-
-        $test = new TestModel();
-        print_r($test->testFunction());
-
-        echo "\n";
+        $this->view('home/index', [
+            'heading' => 'Hello World!',
+            'php_version' => PHP_VERSION,
+        ]);
     }
 }

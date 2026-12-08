@@ -1,6 +1,5 @@
 # Composer
 /vendor/*
-composer.lock
 
 # Cache files for Sublime Text
 *.tmlanguage.cache
@@ -63,4 +62,7 @@ nbdist/
 !.vscode/extensions.json
 
 # Project
-config/database.yml
+.env
+/cache/
+.phpunit.result.cache
+.idea

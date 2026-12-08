@@ -1,26 +1,57 @@
 {
-    "name": "uFramework",
+    "name": "jefr26/uframework",
     "description": "Simple and Minimal PHP framework",
     "type": "project",
-    "license": "mpl-2.0",
-    "authors": [{
+    "license": "MPL-2.0",
+    "authors": [
+        {
             "name": "Jonathan Esquivel",
-            "email": "jonathan@irrelevant.com.co",
+            "email": "hola@sitioaparte.co",
             "role": "Developer"
         }
     ],
-    "minimum-stability": "dev",
+    "minimum-stability": "stable",
+    "prefer-stable": true,
     "autoload": {
         "psr-4": {
-	        "Core\\": "Core/",
-            "Application\\" : "Application/",
-            "Libs\\" : "Libs/"
+            "Core\\": "Core/",
+            "Application\\": "Application/",
+            "Libs\\": "Libs/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Tests\\": "tests/"
         }
     },
     "require": {
-        "symfony/yaml": "^4.0@dev",
-        "respect/validation": "^1.1",
-        "doctrine/dbal": "^2.8@dev",
-        "twig/twig": "2.x-dev"
+        "php": "^8.5",
+        "doctrine/dbal": "^4.6",
+        "respect/validation": "^3.1",
+        "symfony/dotenv": "^8.2",
+        "twig/twig": "^3.31"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "^2.4",
+        "phpunit/phpunit": "^13.5",
+        "squizlabs/php_codesniffer": "^4.0"
+    },
+    "scripts": {
+        "serve": "php -S localhost:8000 -t public",
+        "lint": "find Core Application public tests -name '*.php' -exec php -l {} +",
+        "phpstan": "phpstan analyse --no-progress",
+        "cs": "phpcs",
+        "cs-fix": "phpcbf",
+        "test": "phpunit",
+        "check": [
+            "@lint",
+            "@phpstan",
+            "@cs",
+            "@test",
+            "@composer audit"
+        ]
+    },
+    "config": {
+        "sort-packages": true
     }
 }

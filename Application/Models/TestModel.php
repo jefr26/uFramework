@@ -1,42 +1,46 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Application\Models;
 
 use Core\Model;
 
 /**
- * summary
+ * TestModel
  */
 class TestModel extends Model
 {
+    public string $table = 'tabla_pruebas';
 
-    public $table = 'tabla_pruebas';
-
-    function __construct()
+    public function __construct()
     {
         parent::__construct('default');
     }
 
     /**
-     * summary
+     * Example query builder usage with Doctrine DBAL 4
      */
-    public function testFunction()
+    public function testFunction(): void
     {
+        if ($this->db === null) {
+            throw new \RuntimeException('Database connection is not initialized.');
+        }
+
         echo '<pre>';
 
         $qb = $this->db->createQueryBuilder()
-              ->select('*')
-              ->from('test_table', 't')
-              ->where('t.id <= 3');
-              //->where('t.data like "%cccc%"');
+            ->select('*')
+            ->from('test_table', 't')
+            ->where('t.id <= 3');
 
-        var_dump($qb->execute());
+        var_dump($qb->executeQuery());
 
         echo "\n--------- fetch single ---------\n";
-        var_dump($qb->execute()->fetch(\PDO::FETCH_OBJ));
+        var_dump($qb->executeQuery()->fetchAssociative());
 
         echo "\n--------- fetch all ---------\n";
-        var_dump($qb->execute()->fetchAll(\PDO::FETCH_OBJ));
+        var_dump($qb->executeQuery()->fetchAllAssociative());
         echo '</pre>';
     }
 }

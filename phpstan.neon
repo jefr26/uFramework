@@ -1,0 +1,9 @@
+parameters:
+    level: 8
+    paths:
+        - Core
+        - Application
+        - public
+        - tests
+    bootstrapFiles:
+        - tests/bootstrap.php

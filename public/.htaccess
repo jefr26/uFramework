@@ -8,6 +8,17 @@ RewriteEngine On
 # Prevent people from looking directly into folders
 Options -Indexes
 
+# Block hidden files (e.g. .htaccess, .env, .git)
+<FilesMatch "^\.">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
 # If the following conditions are true, then rewrite the URL:
 # If the requested filename is not a directory,
 RewriteCond %{REQUEST_FILENAME} !-d
