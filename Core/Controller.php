@@ -16,6 +16,8 @@ abstract class Controller
      * Render a Twig view template.
      *
      * @param array<string, mixed> $data
+     * @throws \InvalidArgumentException If the view name is empty or contains an unsafe path.
+     * @throws \RuntimeException If the template cannot be loaded or rendered.
      */
     protected function view(string $view, array $data = []): void
     {
@@ -24,7 +26,14 @@ abstract class Controller
     }
 
     /**
-     * Send a JSON response.
+     * Encode and send a JSON response with the requested HTTP status.
+     *
+     * The response body is still emitted when headers have already been sent, but the status
+     * and content type are set only while headers remain available.
+     *
+     * @param mixed $data   Value to encode as JSON.
+     * @param int   $status HTTP response status code.
+     * @throws \JsonException If the value cannot be encoded as JSON.
      */
     protected function json(mixed $data, int $status = 200): void
     {
@@ -38,11 +47,21 @@ abstract class Controller
 
     /**
      * Perform a safe internal redirect (prevents open redirects and header injection).
+     * The caller remains responsible for ending the action after this method returns.
+     *
+     * @param string $path   Internal path or an absolute URL beginning with the configured `URL`.
+     * @param int    $status Redirect status; must be one of 301, 302, 303, 307, or 308.
+     * @throws \InvalidArgumentException If the target contains controls/backslashes, is external,
+     *                                    or the status is unsupported.
      */
     protected function redirect(string $path, int $status = 302): void
     {
-        if (str_contains($path, "\r") || str_contains($path, "\n") || str_contains($path, "\0")) {
+        if (preg_match('/[\\x00-\\x1F\\x7F\\\\]/', $path) === 1) {
             throw new \InvalidArgumentException('Invalid redirect target.');
+        }
+
+        if (!in_array($status, [301, 302, 303, 307, 308], true)) {
+            throw new \InvalidArgumentException('Invalid redirect status code.');
         }
 
         if (preg_match('#^https?://#i', $path) === 1 || str_starts_with($path, '//')) {
@@ -61,7 +80,9 @@ abstract class Controller
     }
 
     /**
-     * Return the active CSRF token.
+     * Return the active CSRF token, creating one and starting the session when necessary.
+     *
+     * @return string A cryptographically random token encoded as hexadecimal.
      */
     protected function csrfToken(): string
     {
@@ -69,7 +90,10 @@ abstract class Controller
     }
 
     /**
-     * Verify a CSRF token from POST body or X-CSRF-Token header.
+     * Verify an explicit token or one supplied in the POST body or `X-CSRF-Token` header.
+     *
+     * @param string|null $token Optional token that takes precedence over request values.
+     * @return bool Whether the candidate matches the active session token.
      */
     protected function verifyCsrf(?string $token = null): bool
     {
@@ -85,7 +109,7 @@ abstract class Controller
      *
      * @param array<string, mixed>                  $data
      * @param array<string, ValidatorBuilder|Chain> $rules
-     * @return array<string, string>
+     * @return array<string, string> Map of invalid field names to validation messages.
      */
     protected function validate(array $data, array $rules): array
     {

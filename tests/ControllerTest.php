@@ -65,6 +65,26 @@ final class ControllerTest extends TestCase
         $controller->go("/home\r\nSet-Cookie: evil=1");
     }
 
+    public function testRedirectRejectsBackslashesAndInvalidStatusCodes(): void
+    {
+        $controller = new class extends Controller {
+            public function go(string $target, int $status = 302): void
+            {
+                $this->redirect($target, $status);
+            }
+        };
+
+        try {
+            $controller->go('\\\\evil.example');
+            $this->fail('A backslash redirect target should be rejected.');
+        } catch (\InvalidArgumentException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $this->expectException(\InvalidArgumentException::class);
+        $controller->go('/home', 200);
+    }
+
     public function testValidateHelperReturnsErrorsForInvalidData(): void
     {
         $controller = new class extends Controller {

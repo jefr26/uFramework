@@ -13,7 +13,9 @@ use Respect\Validation\ValidatorBuilder;
 final class Validator
 {
     /**
-     * Create a new Respect\Validation builder instance.
+     * Create a new Respect\Validation rule builder.
+     *
+     * @return ValidatorBuilder Builder used to compose a validation rule.
      */
     public static function rule(): ValidatorBuilder
     {
@@ -21,11 +23,13 @@ final class Validator
     }
 
     /**
-     * Validate an associative input array against a map of Respect\Validation builders.
+     * Validate fields in an input array against their Respect\Validation rules.
      *
-     * @param array<string, mixed>                  $data
-     * @param array<string, ValidatorBuilder|Chain> $rules
-     * @return array<string, string> Map of field => error message (empty when valid)
+     * A missing field is validated as `null`. Fields that pass validation are omitted from the result.
+     *
+     * @param array<string, mixed>                  $data  Input values keyed by field name.
+     * @param array<string, ValidatorBuilder|Chain> $rules Rules keyed by the field they validate.
+     * @return array<string, string> Map of invalid field names to validation messages; empty when valid.
      */
     public static function validate(array $data, array $rules): array
     {

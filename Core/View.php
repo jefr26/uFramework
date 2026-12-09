@@ -7,10 +7,11 @@ namespace Core;
 use Twig\Environment;
 use Twig\Extension\DebugExtension;
 use Twig\Loader\FilesystemLoader;
+use Twig\Markup;
 use Twig\TwigFunction;
 
 /**
- * Class for rendering views using Twig
+ * Render application view templates using Twig.
  *
  * @package uFramework
  * @author Jonathan Esquivel
@@ -20,9 +21,11 @@ use Twig\TwigFunction;
 class View
 {
     /**
-     * Create cache dir if it does not exist
+     * Configure the view name and data and ensure the Twig cache directory exists.
      *
-     * @param array<string, mixed> $data
+     * @param string              $view View name relative to `Application/Views`, without `.twig`.
+     * @param array<string, mixed> $data Values made available to the template.
+     * @throws \RuntimeException If the cache directory cannot be created.
      */
     public function __construct(
         private string $view = '',
@@ -35,10 +38,15 @@ class View
     }
 
     /**
-     * Render the view with the data
+     * Render and output a Twig template.
      *
-     * @param string|null               $view View route
-     * @param array<string, mixed>|null $data Array with the data
+     * If arguments are omitted, the view name and data supplied to the constructor are used.
+     * The template receives the canonical `url` value and the framework's CSRF and CSP Twig functions.
+     *
+     * @param string|null               $view View name relative to `Application/Views`, without `.twig`.
+     * @param array<string, mixed>|null $data Values made available to the template.
+     * @throws \InvalidArgumentException If the resolved view name is empty or contains an unsafe path.
+     * @throws \Twig\Error\Error If Twig cannot load or render the template.
      */
     public function render(?string $view = null, ?array $data = null): void
     {
@@ -73,6 +81,13 @@ class View
         );
 
         $twig->addFunction(new TwigFunction('csrf_token', [Csrf::class, 'token']));
+        $twig->addFunction(new TwigFunction('csrf_field', static fn (): Markup => new Markup(
+            '<input type="hidden" name="_token" value="'
+            . htmlspecialchars(Csrf::token(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+            . '">',
+            'UTF-8'
+        )));
+        $twig->addFunction(new TwigFunction('csp_nonce', [SecurityHeaders::class, 'nonce']));
 
         if ($isDev) {
             $twig->addExtension(new DebugExtension());

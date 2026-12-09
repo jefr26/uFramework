@@ -13,6 +13,9 @@ declare(strict_types=1);
 
 use Core\Application;
 use Core\Env;
+use Core\Request;
+use Core\SecurityHeaders;
+use Core\UntrustedHostException;
 use Core\View;
 
 // Throw exceptions instead of errors
@@ -40,31 +43,40 @@ define('APP', ROOT . 'Application' . DIRECTORY_SEPARATOR);
 require ROOT . 'vendor/autoload.php';
 
 // Load .env variables if present
-Env::boot(ROOT . '.env');
+Env::boot(ROOT . '.env', 'production');
 
 // Configuration for: Environment
-$appEnv = Env::get('APP_ENV', 'development');
-define('ENVIRONMENT', ($appEnv !== null && $appEnv !== '') ? $appEnv : 'development');
+$appEnv = Env::get('APP_ENV', 'production');
+define('ENVIRONMENT', ($appEnv !== null && $appEnv !== '') ? $appEnv : 'production');
 
 // Configuration for: URL
 define('URL_PUBLIC_FOLDER', 'public');
-$isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-    || (($_SERVER['SERVER_PORT'] ?? null) == 443);
-$protocol = $isHttps ? 'https://' : 'http://';
-define('URL_PROTOCOL', $protocol);
-
-$rawHost = (string) ($_SERVER['HTTP_HOST'] ?? ($_SERVER['SERVER_NAME'] ?? 'localhost'));
-$safeHost = preg_match('/^[a-zA-Z0-9.\-:\[\]]+$/', $rawHost) === 1 ? $rawHost : 'localhost';
-define('URL_DOMAIN', $safeHost);
-
-$scriptDir = dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/'));
-$subFolder = str_replace(URL_PUBLIC_FOLDER, '', str_replace('\\', '/', $scriptDir));
-$subFolder = '/' . trim($subFolder, '/');
-if ($subFolder !== '/') {
-    $subFolder .= '/';
+try {
+    $baseUrl = Request::baseUrl();
+} catch (UntrustedHostException) {
+    if (!headers_sent()) {
+        http_response_code(400);
+    }
+    echo 'Bad Request';
+    exit;
+} catch (\Throwable $e) {
+    error_log((string) $e);
+    if (!headers_sent()) {
+        http_response_code(500);
+    }
+    echo 'Internal Server Error';
+    exit;
 }
-define('URL_SUB_FOLDER', $subFolder);
-define('URL', URL_PROTOCOL . URL_DOMAIN . URL_SUB_FOLDER);
+
+$urlParts = parse_url($baseUrl);
+$urlHost = is_array($urlParts) ? (string) ($urlParts['host'] ?? 'localhost') : 'localhost';
+if (is_array($urlParts) && isset($urlParts['port'])) {
+    $urlHost .= ':' . (int) $urlParts['port'];
+}
+define('URL_PROTOCOL', Request::isHttps() ? 'https://' : 'http://');
+define('URL_DOMAIN', $urlHost);
+define('URL_SUB_FOLDER', Request::subFolder());
+define('URL', $baseUrl);
 
 // Configuration for: Error reporting
 if (ENVIRONMENT === 'development' || ENVIRONMENT === 'dev') {
@@ -87,16 +99,7 @@ if (ENVIRONMENT === 'development' || ENVIRONMENT === 'dev') {
 }
 
 // Security headers for HTTP responses
-if (PHP_SAPI !== 'cli' && !headers_sent()) {
-    header('X-Content-Type-Options: nosniff');
-    header('X-Frame-Options: SAMEORIGIN');
-    header('Referrer-Policy: strict-origin-when-cross-origin');
-    header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:");
-    header('Permissions-Policy: geolocation=(), microphone=(), camera=()');
-    if ($isHttps) {
-        header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
-    }
-}
+SecurityHeaders::send(Request::isHttps());
 
 // Default controller
 define('DEFAULT_CONTROLLER', 'DefaultController');

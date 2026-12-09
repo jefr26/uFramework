@@ -14,17 +14,20 @@ declare(strict_types=1);
 namespace Application\Controllers;
 
 use Core\Controller;
+use Core\HttpMethod;
 
-/**
- * Error controller
- */
+/** Controller for application error pages. */
 class ErrorController extends Controller
 {
+    /** Route the error controller's root path to its not-found page. */
+    #[HttpMethod(['GET', 'HEAD'])]
     public function index(): void
     {
         $this->_404();
     }
 
+    /** Set the 404 response status and render the not-found template. */
+    #[HttpMethod(['GET', 'HEAD'])]
     // phpcs:ignore PSR1.Methods.CamelCapsMethodName.NotCamelCaps, PSR2.Methods.MethodDeclaration.Underscore
     public function _404(): void
     {

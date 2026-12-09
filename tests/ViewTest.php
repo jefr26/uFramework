@@ -22,6 +22,7 @@ final class ViewTest extends TestCase
 
         $this->assertStringNotContainsString('<script>alert("xss")</script>', $output);
         $this->assertStringContainsString('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;', $output);
+        $this->assertMatchesRegularExpression('/<style nonce="[A-Za-z0-9_-]+">/', $output);
     }
 
     /**

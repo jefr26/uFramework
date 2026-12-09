@@ -65,4 +65,11 @@ ENV
         $this->assertSame(42, Env::getInt('UFW_MISSING_INT', 42));
         $this->assertFalse(Env::getBool('UFW_MISSING_BOOL', false));
     }
+
+    public function testBootDefaultsToProduction(): void
+    {
+        $parameter = (new \ReflectionMethod(Env::class, 'boot'))->getParameters()[1];
+
+        $this->assertSame('production', $parameter->getDefaultValue());
+    }
 }

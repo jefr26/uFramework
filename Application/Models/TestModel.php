@@ -6,41 +6,27 @@ namespace Application\Models;
 
 use Core\Model;
 
-/**
- * TestModel
- */
+/** Example model demonstrating a DBAL query against the sample table. */
 class TestModel extends Model
 {
-    public string $table = 'tabla_pruebas';
-
+    /** Initialize the model with the default database connection. */
     public function __construct()
     {
         parent::__construct('default');
     }
 
     /**
-     * Example query builder usage with Doctrine DBAL 4
+     * Fetch rows from `test_table` whose `id` is at most 3.
+     *
+     * @return list<array<string, mixed>> Rows returned by the DBAL query.
      */
-    public function testFunction(): void
+    public function testFunction(): array
     {
-        if ($this->db === null) {
-            throw new \RuntimeException('Database connection is not initialized.');
-        }
-
-        echo '<pre>';
-
-        $qb = $this->db->createQueryBuilder()
+        return $this->db()->createQueryBuilder()
             ->select('*')
             ->from('test_table', 't')
-            ->where('t.id <= 3');
-
-        var_dump($qb->executeQuery());
-
-        echo "\n--------- fetch single ---------\n";
-        var_dump($qb->executeQuery()->fetchAssociative());
-
-        echo "\n--------- fetch all ---------\n";
-        var_dump($qb->executeQuery()->fetchAllAssociative());
-        echo '</pre>';
+            ->where('t.id <= 3')
+            ->executeQuery()
+            ->fetchAllAssociative();
     }
 }
