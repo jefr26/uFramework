@@ -64,22 +64,22 @@ final class Request
      * Build the canonical base URL and enforce the configured host allowlist.
      *
      * `APP_URL` supplies the scheme, host, and path. Otherwise the request host is checked against
-     * `TRUSTED_HOSTS` when configured; production requires one of those configuration options.
+     * `TRUSTED_HOSTS` when configured; production requires one of those configuration options, and
+     * non-production environments without them accept only loopback hosts (`localhost`, `127.0.0.1`,
+     * `[::1]`, with any port). Production is determined by `Env::isProduction()`.
      *
-     * @throws UntrustedHostException If the request host is invalid or not trusted.
+     * @return string Absolute base URL ending in `/`, for example `https://example.com/app/`.
+     * @throws UntrustedHostException If the request host is invalid, not in the allowlist, or not a
+     *                                loopback host when no host configuration exists.
      * @throws \RuntimeException If production has no canonical host configuration or configuration is invalid.
      */
     public static function baseUrl(): string
     {
         $appUrl = Env::get('APP_URL');
         $trustedHosts = self::trustedHosts();
-        $environment = Env::get('APP_ENV', 'production') ?? 'production';
+        $hasHostConfiguration = ($appUrl !== null && trim($appUrl) !== '') || $trustedHosts !== [];
 
-        if (
-            ($appUrl === null || trim($appUrl) === '')
-            && $trustedHosts === []
-            && !in_array($environment, ['development', 'dev', 'testing', 'test'], true)
-        ) {
+        if (!$hasHostConfiguration && Env::isProduction()) {
             throw new \RuntimeException('Production requires APP_URL or TRUSTED_HOSTS.');
         }
 
@@ -103,6 +103,10 @@ final class Request
             if ($requestHost === null || !in_array($requestHost, $allowedHosts, true)) {
                 throw new UntrustedHostException('Request host is not trusted.');
             }
+        } elseif ($requestHost !== null && !self::isLoopbackHost($requestHost)) {
+            // Without host configuration, non-production environments only serve loopback hosts so a
+            // forgotten APP_ENV=development/test on a public server cannot trust arbitrary Host headers.
+            throw new UntrustedHostException('Request host is not trusted without APP_URL or TRUSTED_HOSTS.');
         }
 
         $host = $configured['host'] ?? $requestHost ?? 'localhost';
@@ -200,6 +204,24 @@ final class Request
         }
 
         return $normalized . (isset($parts['port']) ? ':' . (int) $parts['port'] : '');
+    }
+
+    /**
+     * Determine whether a normalized host (with optional port) refers to the local machine.
+     *
+     * The port is ignored. Only the exact names `localhost`, `127.0.0.1`, and `[::1]` match; other
+     * addresses in `127.0.0.0/8` are not treated as loopback.
+     *
+     * @param string $host Normalized lowercase host returned by `normalizeHost()`.
+     * @return bool Whether the hostname part is a recognized loopback name.
+     */
+    private static function isLoopbackHost(string $host): bool
+    {
+        $hostname = str_starts_with($host, '[')
+            ? substr($host, 0, (int) strpos($host, ']') + 1)
+            : explode(':', $host, 2)[0];
+
+        return in_array($hostname, ['localhost', '127.0.0.1', '[::1]'], true);
     }
 
     /**

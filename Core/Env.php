@@ -72,6 +72,25 @@ final class Env
     }
 
     /**
+     * Determine whether the application runs with production rules.
+     *
+     * Only `development`, `dev`, `testing`, and `test` are treated as non-production; a missing or
+     * unknown `APP_ENV` is treated as production so misconfiguration fails closed. The comparison is
+     * case-sensitive and reads the current value on every call.
+     *
+     * @return bool `true` unless `APP_ENV` is exactly one of the non-production names.
+     */
+    public static function isProduction(): bool
+    {
+        $environment = self::get('APP_ENV');
+        if ($environment === null || $environment === '') {
+            return true;
+        }
+
+        return !in_array($environment, ['development', 'dev', 'testing', 'test'], true);
+    }
+
+    /**
      * Read an environment value as an integer, using the default for invalid or missing values.
      *
      * @param string   $key     Environment variable name.

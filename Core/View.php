@@ -21,19 +21,44 @@ use Twig\TwigFunction;
 class View
 {
     /**
-     * Configure the view name and data and ensure the Twig cache directory exists.
+     * Configure the view name and data and ensure the Twig cache directory exists and is safe to use.
+     *
+     * See `prepareCacheDirectory()` for the checks applied to `ROOT/cache`.
      *
      * @param string              $view View name relative to `Application/Views`, without `.twig`.
      * @param array<string, mixed> $data Values made available to the template.
-     * @throws \RuntimeException If the cache directory cannot be created.
+     * @throws \RuntimeException If the cache directory cannot be created or is insecure.
      */
     public function __construct(
         private string $view = '',
         private array $data = []
     ) {
-        $cacheDir = ROOT . 'cache';
+        self::prepareCacheDirectory(ROOT . 'cache');
+    }
+
+    /**
+     * Create the template cache directory with `0755` permissions and reject insecure existing paths.
+     *
+     * Compiled templates are executable PHP, so a symlinked or world-writable cache directory is refused.
+     * Existing directories are not chmod-ed, so deployments where another user owns `cache/` keep working;
+     * new directories are created with mode `0755` filtered by the process umask.
+     *
+     * @param string $cacheDir Absolute cache directory path.
+     * @throws \RuntimeException If the directory cannot be created, is a symlink, or is world-writable.
+     */
+    private static function prepareCacheDirectory(string $cacheDir): void
+    {
+        if (is_link($cacheDir)) {
+            throw new \RuntimeException('Cache directory must not be a symbolic link.');
+        }
         if (!is_dir($cacheDir) && !mkdir($cacheDir, 0755, true) && !is_dir($cacheDir)) {
             throw new \RuntimeException('Failed to create cache directory.');
+        }
+
+        clearstatcache(true, $cacheDir);
+        $permissions = fileperms($cacheDir);
+        if ($permissions === false || ($permissions & 0o002) !== 0) {
+            throw new \RuntimeException('Cache directory must not be world-writable.');
         }
     }
 

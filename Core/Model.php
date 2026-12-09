@@ -28,15 +28,21 @@ class Model
      */
     private ?array $conf = null;
 
-    /** Database connection used by this model. */
-    public ?Connection $db = null;
+    /**
+     * Database connection used by this model; access it from subclasses through `db()`.
+     *
+     * Not public so callers outside the model cannot bypass its query methods.
+     */
+    protected ?Connection $db = null;
 
     /**
      * Load configuration from the environment and establish or reuse a named connection.
      *
      * @param string $database Connection name (`default` reads `DB_*`; other names read `DB_<NAME>_*`).
      * @throws \InvalidArgumentException If the connection name contains unsupported characters.
-     * @throws \RuntimeException If the connection configuration is missing or MySQL TLS is unavailable.
+     * @throws \RuntimeException If the connection configuration is missing, MySQL TLS options are
+     *                           unavailable, or production TLS is required for a remote MySQL host but
+     *                           not configured.
      */
     public function __construct(string $database = 'default')
     {
@@ -79,8 +85,13 @@ class Model
     /**
      * Build the DBAL connection parameter array from environment variables.
      *
+     * For `pdo_mysql`, TLS driver options are added and the production TLS requirement is enforced
+     * against the configured host (`localhost` when `<PREFIX>HOST` is unset).
+     *
      * @param string $database Named connection key used to select the environment prefix.
      * @return array<string, mixed>
+     * @throws \RuntimeException If `<PREFIX>DRIVER` is missing, MySQL TLS options are unavailable, or
+     *                           production TLS is required but not configured.
      */
     private function loadFromEnvironment(string $database): array
     {
@@ -111,7 +122,7 @@ class Model
         }
 
         if ($driver === 'pdo_mysql') {
-            $config['driverOptions'] = $this->mysqlTlsOptions($prefix);
+            $config['driverOptions'] = $this->mysqlTlsOptions($prefix, (string) $config['server']);
         }
 
         return $config;
@@ -120,13 +131,18 @@ class Model
     /**
      * Build PDO MySQL TLS driver options for the selected environment prefix.
      *
-     * Certificate verification is enabled by default when TLS options are configured.
+     * Certificate verification is enabled by default when TLS options are configured. In production
+     * (see `Env::isProduction()`), connections to a host other than `localhost`, `127.0.0.1`, or `::1`
+     * require at least one `<PREFIX>SSL_*` file or cipher setting unless `<PREFIX>SSL_REQUIRED=false`.
      *
      * @param string $prefix Environment variable prefix for this database connection.
-     * @return array<int, string|bool> Driver option identifiers mapped to configured TLS values.
-     * @throws \RuntimeException If requested TLS options are unavailable in the PHP runtime.
+     * @param string $host   Configured database host, compared case-insensitively with loopback names.
+     * @return array<int, string|bool> Driver option identifiers mapped to configured TLS values; empty
+     *                                 when no TLS settings apply.
+     * @throws \RuntimeException If requested TLS options are unavailable in the PHP runtime, or TLS is
+     *                           required but not configured.
      */
-    private function mysqlTlsOptions(string $prefix): array
+    private function mysqlTlsOptions(string $prefix, string $host): array
     {
         $optionMap = [
             'CA' => 'ATTR_SSL_CA',
@@ -146,6 +162,18 @@ class Model
                 }
                 $options[(int) constant($constant)] = $value;
             }
+        }
+
+        if (
+            !$hasTlsSettings
+            && Env::isProduction()
+            && !in_array(strtolower($host), ['', 'localhost', '127.0.0.1', '::1', '[::1]'], true)
+            && Env::getBool($prefix . 'SSL_REQUIRED', true)
+        ) {
+            throw new \RuntimeException(
+                'Production MySQL connections to remote hosts require TLS (' . $prefix . 'SSL_CA) or an explicit '
+                . $prefix . 'SSL_REQUIRED=false.'
+            );
         }
 
         $verifyServerCertificate = Env::get($prefix . 'SSL_VERIFY_SERVER_CERT');

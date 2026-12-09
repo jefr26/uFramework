@@ -30,6 +30,7 @@ PSR-4 autoloading in `composer.json`:
   - `RateLimiter.php`: fixed-window request throttling.
   - `Validator.php`: `Respect\Validation` 3 wrapper (`rule()`, `validate()`).
   - `HttpMethod.php`: PHP 8 attribute `#[HttpMethod([...])]`; every routed action must declare it.
+  - `SkipCsrf.php`: PHP 8 attribute `#[SkipCsrf]`; exempts an action from the router's automatic CSRF check.
 - `Application/` → `Application\`
   - `Controllers/`: Controllers extending `Core\Controller` (`DefaultController`, `ErrorController`).
   - `Models/`: Models extending `Core\Model` (`TestModel`).
@@ -51,6 +52,7 @@ PSR-4 autoloading in `composer.json`:
    - Rejects invalid controller/action names (alphanumeric/underscore only; blocks path traversal).
    - Blocks `__*` magic methods, non-public methods, and methods declared on `Core\Application` or `Core\Controller`.
    - Requires `#[HttpMethod([...])]` attributes; rejects static methods and returns `405 Method Not Allowed` with `Allow` on verb mismatch.
+   - Verifies the CSRF token (`_token` POST field or `X-CSRF-Token` header) for `POST`/`PUT`/`PATCH`/`DELETE` and returns `403` before the action runs, unless the action declares `#[SkipCsrf]`.
    - Converts typed scalar path parameters strictly; invalid, missing, or extra parameters return 404.
    - Missing routes invoke `ErrorController::_404()` directly with HTTP `404` (no 302 redirect loop).
 
@@ -82,11 +84,7 @@ class UserController extends Controller
     #[HttpMethod(['POST'])]
     public function store(): void
     {
-        if (!$this->verifyCsrf()) {
-            $this->json(['error' => 'Invalid CSRF token'], 403);
-            return;
-        }
-
+        // The router has already rejected requests without a valid CSRF token (HTTP 403).
         $errors = $this->validate($_POST, [
             'email' => Validator::rule()->email(),
             'name' => Validator::rule()->stringType()->notBlank(),
@@ -148,8 +146,10 @@ All configuration lives in `.env` (see `.env.example`):
 - `APP_ENV`: `development` or `production` (defaults to production; production disables `display_errors` and renders `errors/500.twig`).
 - `APP_URL` or comma-separated exact `TRUSTED_HOSTS`: public origin/host allowlist; prefer `APP_URL` behind TLS-terminating proxies.
 - `SESSION_IDLE_TIMEOUT`: session inactivity timeout in seconds (defaults to 1800).
+- `SESSION_ABSOLUTE_TIMEOUT`: maximum session lifetime in seconds regardless of activity (defaults to 28800).
+- Missing or unknown `APP_ENV` values are treated as production (`Core\Env::isProduction()`); non-production environments without `APP_URL`/`TRUSTED_HOSTS` only accept loopback hosts.
 - `DB_DRIVER`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, `DB_CHARSET` (MySQL defaults to `utf8mb4`), `DB_PATH`, `DB_MEMORY`.
-- PDO MySQL TLS options: `DB_SSL_CA`, `DB_SSL_CERT`, `DB_SSL_KEY`, `DB_SSL_CIPHER`, `DB_SSL_VERIFY_SERVER_CERT` (named connections use the matching `DB_<NAME>_SSL_*` prefix).
+- PDO MySQL TLS options: `DB_SSL_CA`, `DB_SSL_CERT`, `DB_SSL_KEY`, `DB_SSL_CIPHER`, `DB_SSL_VERIFY_SERVER_CERT`, `DB_SSL_REQUIRED` (named connections use the matching `DB_<NAME>_SSL_*` prefix). In production, remote `pdo_mysql` hosts require TLS settings unless `DB_SSL_REQUIRED=false`.
 - Named connections: `DB_<UPPER_NAME>_*` (e.g., `DB_ANALYTICS_DRIVER`).
 - `MAIL_*`: Mail settings.
 
@@ -163,7 +163,8 @@ There is no YAML config directory; do not reintroduce `config/*.yml`.
   - Never interpolate raw `$_SERVER['HTTP_HOST']` or unescaped user input into headers or HTML.
   - Keep `cache/` directory permissions at `0755` (never `0777`) and never commit `.env` or `cache/`; the rate limiter's `cache/rate-limits/` subdirectory is private.
   - Always use `Controller::redirect()` for redirects (blocks external open redirects and CRLF injection).
-  - Every routed action must declare `#[HttpMethod([...])]`; protect state-changing actions with `#[HttpMethod(['POST'])]` (or `PUT`/`PATCH`/`DELETE`) and `verifyCsrf()`.
+  - Every routed action must declare `#[HttpMethod([...])]`; restrict state-changing actions to `#[HttpMethod(['POST'])]` (or `PUT`/`PATCH`/`DELETE`), which the router CSRF-protects automatically. Use `#[SkipCsrf]` only for actions authenticated without session cookies (e.g., signed webhooks).
+  - `Core\Model::$db` is protected; use `$this->db()` in models.
   - Point the web server document root to `public/`; keep source, secrets, and uploads outside the publicly served tree, or disable script execution for upload locations.
   - Use `Core\RateLimiter` for fixed-window throttling; it does not implement a complete authentication system.
 - Note on **Respect\Validation 3**: rules use `ValidatorBuilder::init()` / `Validator::rule()`, `notBlank()` (not `notEmpty()`), `isValid()` / `validate()` returning `ResultQuery` (`hasFailed()`, `getMessage()`).

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use Core\Application;
+use Core\Csrf;
 use PHPUnit\Framework\TestCase;
 
 final class ApplicationTest extends TestCase
@@ -93,6 +94,64 @@ final class ApplicationTest extends TestCase
         $output = (string) ob_get_clean();
 
         $this->assertSame('405 Method Not Allowed', $output);
+    }
+
+    /**
+     * HTTP methods that the router CSRF-protects automatically.
+     *
+     * @return array<string, array{0: string}>
+     */
+    public static function stateChangingMethodsProvider(): array
+    {
+        return ['POST' => ['POST'], 'PUT' => ['PUT'], 'PATCH' => ['PATCH'], 'DELETE' => ['DELETE']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('stateChangingMethodsProvider')]
+    public function testStateChangingRequestsRequireCsrfTokenAutomatically(string $method): void
+    {
+        $originalSession = $_SESSION ?? [];
+        $_SERVER['REQUEST_URI'] = '/sample/store';
+        $_SERVER['REQUEST_METHOD'] = $method;
+        $application = new Application('/', 'Tests\\Fixtures\\Controllers');
+
+        try {
+            $_SESSION = [];
+            $token = Csrf::token();
+
+            foreach ([null, '', 'wrong-token'] as $candidate) {
+                $_POST = $candidate === null ? [] : ['_token' => $candidate];
+                ob_start();
+                $application->start_app();
+                $this->assertSame('403 Invalid CSRF Token', (string) ob_get_clean());
+            }
+
+            $_POST = ['_token' => $token];
+            ob_start();
+            $application->start_app();
+            $this->assertSame('stored', (string) ob_get_clean());
+
+            $_POST = [];
+            $_SERVER['HTTP_X_CSRF_TOKEN'] = $token;
+            ob_start();
+            $application->start_app();
+            $this->assertSame('stored', (string) ob_get_clean());
+        } finally {
+            $_POST = [];
+            unset($_SERVER['HTTP_X_CSRF_TOKEN']);
+            $_SESSION = $originalSession;
+        }
+    }
+
+    public function testSkipCsrfAttributeExemptsAction(): void
+    {
+        $_SERVER['REQUEST_URI'] = '/sample/webhook';
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = [];
+
+        ob_start();
+        (new Application('/', 'Tests\\Fixtures\\Controllers'))->start_app();
+
+        $this->assertSame('webhook', (string) ob_get_clean());
     }
 
     public function testRequiresHttpMethodAttributeAndRejectsStaticActions(): void

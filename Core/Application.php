@@ -23,6 +23,9 @@ use ReflectionType;
 
 class Application
 {
+    /** HTTP methods that require a valid CSRF token unless the action declares `#[SkipCsrf]`. */
+    private const array CSRF_PROTECTED_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
+
     /** @var string|null The controller */
     private ?string $url_controller = null;
 
@@ -100,6 +103,8 @@ class Application
      *
      * Only public, non-static actions declared on controllers and decorated with `HttpMethod` are routable.
      * Invalid actions or arguments produce a 404 response; a disallowed request method produces a 405 response.
+     * POST, PUT, PATCH, and DELETE requests without a valid CSRF token produce a 403 response unless the
+     * action declares `#[SkipCsrf]`.
      *
      * @param object $controllerInstance Instantiated controller to dispatch to.
      * @param string $action             Action name resolved from the URL.
@@ -136,6 +141,15 @@ class Application
         $requestMethod = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
         if (!in_array($requestMethod, $allowedMethods, true)) {
             $this->methodNotAllowed($allowedMethods);
+            return;
+        }
+
+        if (
+            in_array($requestMethod, self::CSRF_PROTECTED_METHODS, true)
+            && $reflection->getAttributes(SkipCsrf::class) === []
+            && !Csrf::verify(Csrf::fromRequest())
+        ) {
+            $this->csrfFailed();
             return;
         }
 
@@ -289,6 +303,20 @@ class Application
             header('Allow: ' . implode(', ', $allowedMethods));
         }
         echo '405 Method Not Allowed';
+    }
+
+    /**
+     * Send a 403 response for a state-changing request without a valid CSRF token.
+     *
+     * The status code is set only while headers remain available; the plain-text body is always emitted.
+     * The controller action is not invoked.
+     */
+    private function csrfFailed(): void
+    {
+        if (!headers_sent()) {
+            http_response_code(403);
+        }
+        echo '403 Invalid CSRF Token';
     }
 
     /**

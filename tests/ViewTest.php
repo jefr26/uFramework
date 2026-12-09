@@ -43,6 +43,61 @@ final class ViewTest extends TestCase
         $this->assertSame($initialBufferLevel, ob_get_level());
     }
 
+    public function testCacheDirectoryIsCreatedWithRestrictedPermissions(): void
+    {
+        $base = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'uf-view-' . bin2hex(random_bytes(6));
+        $cacheDir = $base . DIRECTORY_SEPARATOR . 'cache';
+        $previousUmask = umask(0022);
+
+        try {
+            $this->prepareCacheDirectory($cacheDir);
+            $this->assertDirectoryExists($cacheDir);
+            $this->assertSame(0755, fileperms($cacheDir) & 0777);
+        } finally {
+            umask($previousUmask);
+            @rmdir($cacheDir);
+            @rmdir($base);
+        }
+    }
+
+    public function testCacheDirectoryRejectsSymlinksAndWorldWritableDirectories(): void
+    {
+        $base = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'uf-view-' . bin2hex(random_bytes(6));
+        $target = $base . DIRECTORY_SEPARATOR . 'target';
+        $link = $base . DIRECTORY_SEPARATOR . 'link';
+        mkdir($target, 0755, true);
+        symlink($target, $link);
+
+        try {
+            try {
+                $this->prepareCacheDirectory($link);
+                $this->fail('A symlinked cache directory should be rejected.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('symbolic link', $e->getMessage());
+            }
+
+            chmod($target, 0777);
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('world-writable');
+            $this->prepareCacheDirectory($target);
+        } finally {
+            @unlink($link);
+            @rmdir($target);
+            @rmdir($base);
+        }
+    }
+
+    /**
+     * Invoke the private `View::prepareCacheDirectory()` for an arbitrary path.
+     *
+     * @param string $cacheDir Directory to create or validate.
+     * @throws \RuntimeException If the view rejects the directory.
+     */
+    private function prepareCacheDirectory(string $cacheDir): void
+    {
+        (new \ReflectionMethod(View::class, 'prepareCacheDirectory'))->invoke(null, $cacheDir);
+    }
+
     /**
      * @return array<string, array{0: string}>
      */

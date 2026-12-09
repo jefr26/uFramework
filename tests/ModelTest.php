@@ -8,6 +8,7 @@ use Core\Model;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use PHPUnit\Framework\TestCase;
+use Tests\Fixtures\ExposingModel;
 
 final class ModelTest extends TestCase
 {
@@ -24,6 +25,9 @@ final class ModelTest extends TestCase
             'DB_SSL_KEY',
             'DB_SSL_CIPHER',
             'DB_SSL_VERIFY_SERVER_CERT',
+            'DB_SSL_REQUIRED',
+            'DB_HOST',
+            'APP_ENV',
         ];
         foreach ($keys as $key) {
             putenv($key);
@@ -53,13 +57,12 @@ final class ModelTest extends TestCase
 
         Model::setConnection('test_db', $conn);
 
-        $modelA = new Model('test_db');
-        $modelB = new Model('test_db');
+        $modelA = $this->exposingModel('test_db');
+        $modelB = $this->exposingModel('test_db');
 
-        $this->assertSame($modelA->db, $modelB->db);
-        $this->assertNotNull($modelA->db);
+        $this->assertSame($modelA->connectionForTest(), $modelB->connectionForTest());
 
-        $row = $modelA->db->createQueryBuilder()
+        $row = $modelA->connectionForTest()->createQueryBuilder()
             ->select('id', 'title')
             ->from('items')
             ->where('id = 1')
@@ -79,9 +82,72 @@ final class ModelTest extends TestCase
         $_ENV['DB_ANALYTICS_DRIVER'] = $driver;
         $_ENV['DB_ANALYTICS_MEMORY'] = 'true';
 
-        $model = new Model('analytics');
-        $this->assertNotNull($model->db);
-        $this->assertSame(1, $model->db->fetchOne('SELECT 1'));
+        $model = $this->exposingModel('analytics');
+        $this->assertSame(1, $model->connectionForTest()->fetchOne('SELECT 1'));
+    }
+
+    public function testConnectionPropertyIsNotPublic(): void
+    {
+        $this->assertFalse((new \ReflectionProperty(Model::class, 'db'))->isPublic());
+    }
+
+    public function testProductionRequiresTlsForRemoteMysqlHosts(): void
+    {
+        $_ENV['APP_ENV'] = 'production';
+        $_ENV['DB_DRIVER'] = 'pdo_mysql';
+        $_ENV['DB_HOST'] = 'db.example.internal';
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('require TLS');
+        $this->loadConfiguration();
+    }
+
+    public function testRemoteMysqlTlsRequirementCanBeDisabledOrSkippedLocally(): void
+    {
+        $_ENV['APP_ENV'] = 'production';
+        $_ENV['DB_DRIVER'] = 'pdo_mysql';
+
+        $_ENV['DB_HOST'] = '127.0.0.1';
+        $this->assertSame([], $this->loadConfiguration()['driverOptions']);
+
+        $_ENV['DB_HOST'] = 'db.example.internal';
+        $_ENV['DB_SSL_REQUIRED'] = 'false';
+        $this->assertSame([], $this->loadConfiguration()['driverOptions']);
+
+        unset($_ENV['DB_SSL_REQUIRED']);
+        $_ENV['APP_ENV'] = 'development';
+        $this->assertSame([], $this->loadConfiguration()['driverOptions']);
+    }
+
+    /**
+     * Build the default connection configuration from the current environment values.
+     *
+     * Invokes the private `Model::loadFromEnvironment()` on an instance created without its constructor,
+     * so no database connection is opened.
+     *
+     * @phpstan-impure
+     * @return array<string, mixed> Connection configuration returned by the model.
+     * @throws \RuntimeException If the model rejects the current configuration.
+     */
+    private function loadConfiguration(): array
+    {
+        $model = (new \ReflectionClass(Model::class))->newInstanceWithoutConstructor();
+        $loader = new \ReflectionMethod(Model::class, 'loadFromEnvironment');
+        /** @var array<string, mixed> $configuration */
+        $configuration = $loader->invoke($model, 'default');
+
+        return $configuration;
+    }
+
+    /**
+     * Create a model whose connection can be read from the test.
+     *
+     * @param string $database Connection name passed to the `Core\Model` constructor.
+     * @return ExposingModel Model instance bound to that connection.
+     */
+    private function exposingModel(string $database): ExposingModel
+    {
+        return new ExposingModel($database);
     }
 
     public function testMysqlConfigurationDefaultsToUtf8mb4AndSupportsTls(): void

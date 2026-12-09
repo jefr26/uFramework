@@ -62,9 +62,19 @@ server {
 }
 ```
 
-Controller actions are not routes unless they declare `#[HttpMethod([...])]`; use `GET`/`HEAD` for read-only actions and restrict state changes to `POST` (or the appropriate write verb) plus `verifyCsrf()`. `Controller::redirect()` validates the destination and status but returns normally, so the caller should `return` or otherwise stop the action after redirecting.
+Controller actions are not routes unless they declare `#[HttpMethod([...])]`; use `GET`/`HEAD` for read-only actions and restrict state changes to `POST` (or the appropriate write verb). The router rejects `POST`, `PUT`, `PATCH`, and `DELETE` requests without a valid CSRF token (`_token` field or `X-CSRF-Token` header) with HTTP 403 before the action runs; mark an action with `#[Core\SkipCsrf]` only when it is authenticated by other means, such as a signed webhook. `Controller::redirect()` validates the destination and status but returns normally, so the caller should `return` or otherwise stop the action after redirecting.
 
 `Core\RateLimiter::allow($key, $limit, $windowSeconds)` stores fixed-window counters in the protected `cache/` directory; use a stable, user-specific key such as a normalized account identifier plus an action name.
+
+### Production checklist
+
+- `APP_ENV=production` and `APP_URL` set to the public HTTPS origin. Without `APP_URL`/`TRUSTED_HOSTS`, non-production environments only answer on `localhost`, `127.0.0.1`, and `[::1]`.
+- `.env` readable only by the PHP user (`chmod 600 .env`); one least-privilege database user per connection.
+- Remote MySQL connections use TLS (`DB_SSL_CA`); production refuses remote `pdo_mysql` hosts without it unless `DB_SSL_REQUIRED=false`.
+- `php.ini`: `expose_php=Off`, `display_errors=Off`, `log_errors=On` with `error_log` outside `public/`, `zend.exception_ignore_args=On`; consider `disable_functions=exec,passthru,shell_exec,system,proc_open,popen`.
+- Clear `cache/` on every deploy (Twig does not auto-reload in production).
+- Enable HTTPS redirection (see the commented rule in `public/.htaccess`) and keep HSTS `includeSubDomains` only if every subdomain serves HTTPS.
+- The CSP nonce is cached per PHP process; long-running runtimes (Swoole, RoadRunner, FrankenPHP worker mode) need a per-request reset.
 
 ## API Reference
 
@@ -77,7 +87,8 @@ All framework PHP methods have PHPDoc in their source files. This section summar
 - `Core\Controller::view(string $view, array $data = []): void` renders a Twig template from `Application/Views/`.
 - `Core\Controller::json(mixed $data, int $status = 200): void` emits a JSON response and throws `JsonException` if encoding fails.
 - `Core\Controller::redirect(string $path, int $status = 302): void` accepts an internal path or an absolute URL under `URL`; it rejects external targets and unsupported status codes. It does not stop action execution, so return or otherwise end the action afterward.
-- `Core\Controller::csrfToken(): string` gets or creates the current token. `verifyCsrf(?string $token = null): bool` checks the explicit token first, then `$_POST['_token']`, then `X-CSRF-Token`.
+- `Core\Controller::csrfToken(): string` gets or creates the current token. `verifyCsrf(?string $token = null): bool` checks the explicit token first, then `$_POST['_token']`, then `X-CSRF-Token`. The router already performs this check for write methods; call it manually only for custom token sources.
+- `#[Core\SkipCsrf]` exempts a routed action from the router's automatic CSRF check.
 - `Core\Controller::validate(array $data, array $rules): array` returns a `field => message` map for invalid fields; see `Core\Validator` below.
 
 ### Environment and requests
@@ -89,7 +100,7 @@ All framework PHP methods have PHPDoc in their source files. This section summar
 
 ### Sessions and CSRF
 
-- `Core\Session::start(): void` starts or reuses the hardened session and refreshes its activity time. In CLI or after response headers have been sent, it initializes the in-memory session array instead.
+- `Core\Session::start(): void` starts or reuses the hardened session and refreshes its activity time. Sessions expire after `SESSION_IDLE_TIMEOUT` seconds of inactivity (default 1800) or `SESSION_ABSOLUTE_TIMEOUT` seconds after creation (default 28800). In CLI or after response headers have been sent, it initializes the in-memory session array instead.
 - `Core\Session::get(string $key, mixed $default = null): mixed`, `set(string $key, mixed $value): void`, and `remove(string $key): void` access application session values. Empty keys and the `_uframework_` prefix are reserved.
 - `Core\Session::regenerate(): void` regenerates an active session identifier and CSRF token. `destroy(): void` clears the session and expires its cookie when possible.
 - Call `Core\Session::start()` before reading `$_SESSION` directly; prefer the session accessors for application values. Do not dump session contents or `$_SERVER` into user-facing pages, since they may contain sensitive data.
@@ -98,7 +109,7 @@ All framework PHP methods have PHPDoc in their source files. This section summar
 
 ### Database and validation
 
-- `new Core\Model(string $database = 'default')` uses `DB_*` settings for the default connection and `DB_<NAME>_*` for named connections. The connection is exposed as `$db`; subclasses can use the protected `db(): Doctrine\DBAL\Connection` accessor.
+- `new Core\Model(string $database = 'default')` uses `DB_*` settings for the default connection and `DB_<NAME>_*` for named connections. The connection is not public; subclasses use the protected `db(): Doctrine\DBAL\Connection` accessor.
 - `Core\Model::setConnection(string $database, Doctrine\DBAL\Connection $connection): void` injects a cached connection, and `clearConnections(): void` clears the shared connection cache.
 - `Core\Validator::rule(): Respect\Validation\ValidatorBuilder` creates a rule builder. `validate(array $data, array $rules): array` validates each configured field and returns messages for failures.
 

@@ -92,16 +92,16 @@ abstract class Controller
     /**
      * Verify an explicit token or one supplied in the POST body or `X-CSRF-Token` header.
      *
+     * The router already performs this check for POST, PUT, PATCH, and DELETE requests unless the
+     * action declares `#[SkipCsrf]`; call it manually only to verify a token from another source.
+     * Request values are read through `Csrf::fromRequest()`.
+     *
      * @param string|null $token Optional token that takes precedence over request values.
      * @return bool Whether the candidate matches the active session token.
      */
     protected function verifyCsrf(?string $token = null): bool
     {
-        $candidate = $token
-            ?? (is_string($_POST['_token'] ?? null) ? $_POST['_token'] : null)
-            ?? (is_string($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null) ? $_SERVER['HTTP_X_CSRF_TOKEN'] : null);
-
-        return Csrf::verify($candidate);
+        return Csrf::verify($token ?? Csrf::fromRequest());
     }
 
     /**

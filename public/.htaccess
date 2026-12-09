@@ -19,6 +19,32 @@ Options -Indexes
     </IfModule>
 </FilesMatch>
 
+# Only the front controller may execute; block direct requests to any other PHP file
+<FilesMatch "\.(php[0-9]?|phtml|phar)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+<Files "index.php">
+    <IfModule mod_authz_core.c>
+        Require all granted
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Allow from all
+    </IfModule>
+</Files>
+
+# Force HTTPS in production: uncomment once TLS is configured and replace example.com with the
+# APP_URL host (a fixed host avoids trusting the Host header). Behind a TLS-terminating proxy,
+# check X-Forwarded-Proto from your trusted proxy instead of %{HTTPS}.
+# RewriteCond %{HTTPS} !=on
+# RewriteRule ^ https://example.com%{REQUEST_URI} [L,R=301]
+
 # If the following conditions are true, then rewrite the URL:
 # If the requested filename is not a directory,
 RewriteCond %{REQUEST_FILENAME} !-d

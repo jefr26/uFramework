@@ -11,8 +11,13 @@ final class Session
 {
     private const string LAST_ACTIVITY_KEY = '_uframework_last_activity';
 
+    private const string CREATED_AT_KEY = '_uframework_created_at';
+
     /**
      * Start a hardened session and refresh its inactivity timestamp.
+     *
+     * Sessions idle longer than `SESSION_IDLE_TIMEOUT` or older than `SESSION_ABSOLUTE_TIMEOUT` are
+     * cleared and, when active, receive a new identifier before the request continues.
      *
      * In CLI mode or after headers have been sent, initializes the session array without starting
      * PHP's cookie-backed session. Active sessions are reused.
@@ -137,20 +142,32 @@ final class Session
     }
 
     /**
-     * Expire an inactive session and record the current activity time.
+     * Expire a session that is inactive or older than its absolute lifetime, then record activity.
+     *
+     * Expired sessions are cleared, including the CSRF token, and receive a new identifier when a
+     * PHP session is active. The creation time is set when absent or invalid (for example, after
+     * expiry or for sessions created before the absolute timeout existed), and the last-activity
+     * time is always set to the current time.
      */
     private static function expireIfInactive(): void
     {
-        $timeout = self::idleTimeout();
+        $now = time();
         $lastActivity = $_SESSION[self::LAST_ACTIVITY_KEY] ?? null;
-        if (is_int($lastActivity) && time() - $lastActivity > $timeout) {
+        $createdAt = $_SESSION[self::CREATED_AT_KEY] ?? null;
+        $isIdle = is_int($lastActivity) && $now - $lastActivity > self::idleTimeout();
+        $isTooOld = is_int($createdAt) && $now - $createdAt > self::absoluteTimeout();
+
+        if ($isIdle || $isTooOld) {
             $_SESSION = [];
             if (session_status() === PHP_SESSION_ACTIVE) {
                 session_regenerate_id(true);
             }
         }
 
-        $_SESSION[self::LAST_ACTIVITY_KEY] = time();
+        if (!is_int($_SESSION[self::CREATED_AT_KEY] ?? null)) {
+            $_SESSION[self::CREATED_AT_KEY] = $now;
+        }
+        $_SESSION[self::LAST_ACTIVITY_KEY] = $now;
     }
 
     /**
@@ -161,6 +178,21 @@ final class Session
         $timeout = Env::getInt('SESSION_IDLE_TIMEOUT', 1800) ?? 1800;
 
         return $timeout > 0 ? $timeout : 1800;
+    }
+
+    /**
+     * Read the configured positive absolute session lifetime, falling back to 28800 seconds (8 hours).
+     *
+     * The value comes from `SESSION_ABSOLUTE_TIMEOUT`; missing, non-integer, zero, or negative values
+     * use the default.
+     *
+     * @return int Maximum session age in seconds.
+     */
+    private static function absoluteTimeout(): int
+    {
+        $timeout = Env::getInt('SESSION_ABSOLUTE_TIMEOUT', 28800) ?? 28800;
+
+        return $timeout > 0 ? $timeout : 28800;
     }
 
     /**
