@@ -12,7 +12,11 @@ final class Csrf
     private const string SESSION_KEY = '_uframework_csrf_token';
 
     /**
-     * Get the current CSRF token, generating one if needed.
+     * Return the session's CSRF token, generating and storing one when absent.
+     *
+     * Starts the session if it has not already been started.
+     *
+     * @return string Hexadecimal encoding of 32 random bytes.
      */
     public static function token(): string
     {
@@ -28,7 +32,9 @@ final class Csrf
     }
 
     /**
-     * Regenerate the CSRF token (e.g. after login or sensitive form submission).
+     * Replace the session's CSRF token with a newly generated token.
+     *
+     * @return string The new token encoded as hexadecimal.
      */
     public static function regenerate(): string
     {
@@ -40,7 +46,10 @@ final class Csrf
     }
 
     /**
-     * Verify a submitted CSRF token in constant time.
+     * Compare a submitted token with the session token using a constant-time comparison.
+     *
+     * @param string|null $submittedToken Candidate token from the request.
+     * @return bool Whether a non-empty candidate matches the stored token.
      */
     public static function verify(?string $submittedToken): bool
     {
@@ -57,26 +66,11 @@ final class Csrf
         return hash_equals($storedToken, $submittedToken);
     }
 
+    /**
+     * Ensure the session helper has initialized the request session.
+     */
     private static function ensureSession(): void
     {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            return;
-        }
-
-        if (PHP_SAPI === 'cli' || headers_sent()) {
-            $_SESSION ??= [];
-
-            return;
-        }
-
-        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (($_SERVER['SERVER_PORT'] ?? null) == 443);
-
-        session_start([
-            'cookie_httponly' => true,
-            'cookie_secure' => $isHttps,
-            'cookie_samesite' => 'Lax',
-            'use_strict_mode' => true,
-        ]);
+        Session::start();
     }
 }

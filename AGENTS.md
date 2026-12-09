@@ -20,12 +20,16 @@ PSR-4 autoloading in `composer.json`:
 - `Core/` → `Core\`
   - `Application.php`: Front-controller URL router and action dispatcher (`start_app()`).
   - `Controller.php`: Abstract base controller (`view()`, `json()`, `redirect()`, `csrfToken()`, `verifyCsrf()`, `validate()`).
-  - `Model.php`: Doctrine DBAL 4 connection loader & connection cache (`DB_*` / `DB_<NAME>_*`).
-  - `View.php`: Twig 3 renderer (`Application/Views/*.twig`, `cache/`, `csrf_token()` Twig function).
+  - `Model.php`: Doctrine DBAL 4 connection loader & connection cache (`DB_*` / `DB_<NAME>_*`), with MySQL TLS settings.
+  - `View.php`: Twig 3 renderer (`Application/Views/*.twig`, `cache/`, CSRF and CSP Twig functions).
   - `Env.php`: `symfony/dotenv` wrapper (`load()`, `boot()`, `get()`, `getInt()`, `getBool()`).
   - `Csrf.php`: Constant-time CSRF token management (`token()`, `regenerate()`, `verify()`).
+  - `Session.php`: hardened cookie-backed session helpers and inactivity timeout.
+  - `Request.php`: trusted host, HTTPS, canonical URL, and base-subfolder handling.
+  - `SecurityHeaders.php`: security response headers and CSP nonce generation.
+  - `RateLimiter.php`: fixed-window request throttling.
   - `Validator.php`: `Respect\Validation` 3 wrapper (`rule()`, `validate()`).
-  - `HttpMethod.php`: PHP 8 attribute `#[HttpMethod([...])]` to restrict controller actions by HTTP verb.
+  - `HttpMethod.php`: PHP 8 attribute `#[HttpMethod([...])]`; every routed action must declare it.
 - `Application/` → `Application\`
   - `Controllers/`: Controllers extending `Core\Controller` (`DefaultController`, `ErrorController`).
   - `Models/`: Models extending `Core\Model` (`TestModel`).
@@ -34,9 +38,11 @@ PSR-4 autoloading in `composer.json`:
 - `public/`: Web document root (`index.php`, `.htaccess`, static assets).
 - `tests/` → `Tests\` (PHPUnit test suite + `tests/bootstrap.php`).
 
+`Core\UntrustedHostException` identifies invalid or untrusted request hosts and is returned as HTTP 400 by the front controller.
+
 ## Request Lifecycle & Routing
 
-1. `public/index.php` converts PHP errors into `\ErrorException`, loads `.env` via `Core\Env::boot(ROOT . '.env')`, sets `ENVIRONMENT` (`APP_ENV`, defaults to `'development'`), builds safe `URL` constants (validating `HTTP_HOST`), sends security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Content-Security-Policy`, `Permissions-Policy`, and `Strict-Transport-Security` on HTTPS), and runs `(new Core\Application())->start_app()`.
+1. `public/index.php` converts PHP errors into `\ErrorException`, loads `.env` via `Core\Env::boot(ROOT . '.env', 'production')`, sets `ENVIRONMENT` (`APP_ENV`, defaults to `'production'`), obtains the canonical base URL from `Core\Request` (`APP_URL` or exact `TRUSTED_HOSTS` is required in production), sends headers through `Core\SecurityHeaders`, and runs `(new Core\Application())->start_app()`.
 2. `Core\Application::splitUrl()` parses `REQUEST_URI` path (ignoring query strings) into:
    - Controller: `ucfirst($segment0) . 'Controller'` in `Application\Controllers\` (defaults to `DefaultController`).
    - Action: `$segment1` (defaults to `index`; numeric segments are prefixed with `_`, e.g., `/error/404` → `ErrorController::_404()`).
@@ -44,8 +50,9 @@ PSR-4 autoloading in `composer.json`:
 3. Security checks in `Core\Application::invokeAction()`:
    - Rejects invalid controller/action names (alphanumeric/underscore only; blocks path traversal).
    - Blocks `__*` magic methods, non-public methods, and methods declared on `Core\Application` or `Core\Controller`.
-   - Enforces `#[HttpMethod([...])]` attributes (returns `405 Method Not Allowed` with `Allow` header on mismatch).
-   - Missing routes or insufficient required parameters invoke `ErrorController::_404()` directly with HTTP `404` (no 302 redirect loop).
+   - Requires `#[HttpMethod([...])]` attributes; rejects static methods and returns `405 Method Not Allowed` with `Allow` on verb mismatch.
+   - Converts typed scalar path parameters strictly; invalid, missing, or extra parameters return 404.
+   - Missing routes invoke `ErrorController::_404()` directly with HTTP `404` (no 302 redirect loop).
 
 ## How to Use & Extend
 
@@ -91,6 +98,7 @@ class UserController extends Controller
         }
 
         $this->redirect('user/show/1');
+        return;
     }
 }
 ```
@@ -120,9 +128,7 @@ class UserModel extends Model
      */
     public function all(): array
     {
-        assert($this->db !== null);
-
-        return $this->db->createQueryBuilder()
+        return $this->db()->createQueryBuilder()
             ->select('id', 'name')
             ->from('users')
             ->executeQuery()
@@ -133,14 +139,17 @@ class UserModel extends Model
 
 ### Create a View (Twig 3)
 
-Add `.twig` templates under `Application/Views/`. Templates extend `layout.twig`, have HTML auto-escaping enabled, and receive `{{ url }}` plus the `{{ csrf_token() }}` function.
+Add `.twig` templates under `Application/Views/`. Templates extend `layout.twig`, have HTML auto-escaping enabled, and receive `{{ url }}`, `{{ csrf_token() }}`, `{{ csrf_field() }}`, and `{{ csp_nonce() }}`.
 
 ### Configuration via `.env`
 
 All configuration lives in `.env` (see `.env.example`):
 
-- `APP_ENV`: `development` or `production` (production disables `display_errors` and renders `errors/500.twig`).
-- `DB_DRIVER`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, `DB_CHARSET`, `DB_PATH`, `DB_MEMORY`.
+- `APP_ENV`: `development` or `production` (defaults to production; production disables `display_errors` and renders `errors/500.twig`).
+- `APP_URL` or comma-separated exact `TRUSTED_HOSTS`: public origin/host allowlist; prefer `APP_URL` behind TLS-terminating proxies.
+- `SESSION_IDLE_TIMEOUT`: session inactivity timeout in seconds (defaults to 1800).
+- `DB_DRIVER`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, `DB_CHARSET` (MySQL defaults to `utf8mb4`), `DB_PATH`, `DB_MEMORY`.
+- PDO MySQL TLS options: `DB_SSL_CA`, `DB_SSL_CERT`, `DB_SSL_KEY`, `DB_SSL_CIPHER`, `DB_SSL_VERIFY_SERVER_CERT` (named connections use the matching `DB_<NAME>_SSL_*` prefix).
 - Named connections: `DB_<UPPER_NAME>_*` (e.g., `DB_ANALYTICS_DRIVER`).
 - `MAIL_*`: Mail settings.
 
@@ -152,9 +161,11 @@ There is no YAML config directory; do not reintroduce `config/*.yml`.
 - Keep all code compliant with **PSR-12** (`phpcs.xml`) and **PHPStan level 8** (`phpstan.neon`).
 - **Security rules**:
   - Never interpolate raw `$_SERVER['HTTP_HOST']` or unescaped user input into headers or HTML.
-  - Keep `cache/` directory permissions at `0755` (never `0777`) and never commit `.env` or `cache/`.
+  - Keep `cache/` directory permissions at `0755` (never `0777`) and never commit `.env` or `cache/`; the rate limiter's `cache/rate-limits/` subdirectory is private.
   - Always use `Controller::redirect()` for redirects (blocks external open redirects and CRLF injection).
-  - Always protect state-changing actions with `#[HttpMethod(['POST'])]` (or `PUT`/`PATCH`/`DELETE`) and `verifyCsrf()`.
+  - Every routed action must declare `#[HttpMethod([...])]`; protect state-changing actions with `#[HttpMethod(['POST'])]` (or `PUT`/`PATCH`/`DELETE`) and `verifyCsrf()`.
+  - Point the web server document root to `public/`; keep source, secrets, and uploads outside the publicly served tree, or disable script execution for upload locations.
+  - Use `Core\RateLimiter` for fixed-window throttling; it does not implement a complete authentication system.
 - Note on **Respect\Validation 3**: rules use `ValidatorBuilder::init()` / `Validator::rule()`, `notBlank()` (not `notEmpty()`), `isValid()` / `validate()` returning `ResultQuery` (`hasFailed()`, `getMessage()`).
 
 ## Essential Commands

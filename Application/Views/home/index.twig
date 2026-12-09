@@ -5,4 +5,6 @@
 {% block content %}
     <h1>{{ heading|default('Hello World!') }}</h1>
     <p>{{ message|default('uFramework is running on PHP ' ~ php_version ~ '.') }}</p>
+    {{ dump(server) }}
+    {{ dump(session) }}
 {% endblock %}

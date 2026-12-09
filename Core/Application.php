@@ -14,7 +14,12 @@ declare(strict_types=1);
 namespace Core;
 
 use ReflectionAttribute;
+use ReflectionClass;
 use ReflectionMethod;
+use ReflectionNamedType;
+use ReflectionUnionType;
+use ReflectionParameter;
+use ReflectionType;
 
 class Application
 {
@@ -30,19 +35,30 @@ class Application
     /** @var string Base subfolder path */
     private string $basePath;
 
-    public function __construct(?string $basePath = null)
+    private string $controllerNamespace;
+
+    /**
+     * Configure the URL base path and controller namespace used for routing.
+     *
+     * @param string|null $basePath           Base path prefix; when omitted, uses `URL_SUB_FOLDER` or `/`.
+     * @param string      $controllerNamespace Namespace containing routed controller classes.
+     */
+    public function __construct(?string $basePath = null, string $controllerNamespace = '\\Application\\Controllers\\')
     {
+        $this->controllerNamespace = '\\' . trim($controllerNamespace, '\\') . '\\';
         if ($basePath !== null) {
-            $this->basePath = $basePath;
+            $this->basePath = self::normalizeBasePath($basePath);
         } else {
-            $subFolder = defined('URL_SUB_FOLDER') ? (string) constant('URL_SUB_FOLDER') : '/';
-            $this->basePath = $subFolder;
+            $this->basePath = self::normalizeBasePath(
+                defined('URL_SUB_FOLDER') ? (string) constant('URL_SUB_FOLDER') : '/'
+            );
         }
     }
 
     /**
-     * "Start" the application:
-     * Analyze the URL elements and call the matching controller/method or the fallback.
+     * Resolve the current request and dispatch it to a controller action.
+     *
+     * Invalid routes are handled by the configured error controller, or a plain 404 response.
      */
     // phpcs:ignore PSR1.Methods.CamelCapsMethodName.NotCamelCaps
     public function start_app(): void
@@ -50,8 +66,8 @@ class Application
         $this->splitUrl();
 
         if ($this->url_controller === null || $this->url_controller === '') {
-            $controller = '\\Application\\Controllers\\' . DEFAULT_CONTROLLER;
-            if (!class_exists($controller)) {
+            $controller = $this->controllerNamespace . DEFAULT_CONTROLLER;
+            if (!$this->isControllerClass($controller)) {
                 $this->notFound();
                 return;
             }
@@ -66,10 +82,9 @@ class Application
         }
 
         $controllerName = ucfirst($this->url_controller) . 'Controller';
-        $controllerFile = APP . 'Controllers/' . $controllerName . '.php';
-        $controllerClass = '\\Application\\Controllers\\' . $controllerName;
+        $controllerClass = $this->controllerNamespace . $controllerName;
 
-        if (!is_file($controllerFile) || !class_exists($controllerClass)) {
+        if (!$this->isControllerClass($controllerClass)) {
             $this->notFound();
             return;
         }
@@ -81,7 +96,13 @@ class Application
     }
 
     /**
-     * Validate visibility, declaring class, HTTP method attribute, and parameters before invoking a controller action.
+     * Validate and invoke a controller action for the current request.
+     *
+     * Only public, non-static actions declared on controllers and decorated with `HttpMethod` are routable.
+     * Invalid actions or arguments produce a 404 response; a disallowed request method produces a 405 response.
+     *
+     * @param object $controllerInstance Instantiated controller to dispatch to.
+     * @param string $action             Action name resolved from the URL.
      */
     private function invokeAction(object $controllerInstance, string $action): void
     {
@@ -96,35 +117,52 @@ class Application
 
         $reflection = new ReflectionMethod($controllerInstance, $action);
         $declaringClass = $reflection->getDeclaringClass()->getName();
+        $allowedMethods = $this->resolveAllowedHttpMethods($reflection);
 
         if (
             !$reflection->isPublic()
+            || $reflection->isStatic()
             || $declaringClass === self::class
             || $declaringClass === Controller::class
+            || $allowedMethods === null
+            || self::hasVariadicParameters($reflection)
             || $reflection->getNumberOfRequiredParameters() > count($this->url_params)
+            || count($this->url_params) > $reflection->getNumberOfParameters()
         ) {
             $this->notFound();
             return;
         }
 
-        $allowedMethods = $this->resolveAllowedHttpMethods($reflection);
-        if ($allowedMethods !== null) {
-            $requestMethod = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-            if (!in_array($requestMethod, $allowedMethods, true)) {
-                $this->methodNotAllowed($allowedMethods);
-                return;
-            }
+        $requestMethod = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        if (!in_array($requestMethod, $allowedMethods, true)) {
+            $this->methodNotAllowed($allowedMethods);
+            return;
         }
 
-        if ($this->url_params !== []) {
-            $controllerInstance->{$action}(...$this->url_params);
-        } else {
-            $controllerInstance->{$action}();
+        $arguments = [];
+        foreach ($this->url_params as $index => $parameter) {
+            $reflectionParameter = $reflection->getParameters()[$index] ?? null;
+            if ($reflectionParameter === null || $reflectionParameter->isVariadic()) {
+                $this->notFound();
+                return;
+            }
+
+            $converted = self::convertParameter($parameter, $reflectionParameter->getType());
+            if ($converted === null) {
+                $this->notFound();
+                return;
+            }
+            $arguments[] = $converted;
         }
+
+        $controllerInstance->{$action}(...$arguments);
     }
 
     /**
-     * @return list<string>|null
+     * Read the allowed HTTP methods declared on an action.
+     *
+     * @param ReflectionMethod $reflection Reflected controller action.
+     * @return list<string>|null Normalized allowed methods, or `null` when no attribute is present.
      */
     private function resolveAllowedHttpMethods(ReflectionMethod $reflection): ?array
     {
@@ -146,9 +184,103 @@ class Application
     }
 
     /**
-     * Respond with 405 Method Not Allowed.
+     * Determine whether a class is a concrete, instantiable controller.
      *
-     * @param list<string> $allowedMethods
+     * @param string $className Fully qualified candidate class name.
+     */
+    private function isControllerClass(string $className): bool
+    {
+        if (!class_exists($className)) {
+            return false;
+        }
+
+        $class = new ReflectionClass($className);
+
+        return !$class->isAbstract() && $class->isInstantiable() && $class->isSubclassOf(Controller::class);
+    }
+
+    /**
+     * Check whether an action signature contains a variadic parameter.
+     *
+     * @param ReflectionMethod $reflection Reflected controller action.
+     */
+    private static function hasVariadicParameters(ReflectionMethod $reflection): bool
+    {
+        foreach ($reflection->getParameters() as $parameter) {
+            if ($parameter->isVariadic()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Convert a URL segment to a supported built-in parameter type without loose coercion.
+     *
+     * @param string              $value URL segment to convert.
+     * @param ReflectionType|null $type  Declared parameter type, if any.
+     * @return int|float|bool|string|null Converted value, or `null` when the value is invalid or unsupported.
+     */
+    private static function convertParameter(string $value, ?ReflectionType $type): int|float|bool|string|null
+    {
+        if ($type === null) {
+            return $value;
+        }
+
+        if ($type instanceof ReflectionUnionType) {
+            $types = $type->getTypes();
+            foreach ($types as $unionType) {
+                if (
+                    $unionType instanceof ReflectionNamedType
+                    && in_array($unionType->getName(), ['string', 'mixed'], true)
+                ) {
+                    return $value;
+                }
+            }
+            foreach ($types as $unionType) {
+                $converted = self::convertParameter($value, $unionType);
+                if ($converted !== null) {
+                    return $converted;
+                }
+            }
+
+            return null;
+        }
+
+        if (!$type instanceof ReflectionNamedType || !$type->isBuiltin()) {
+            return null;
+        }
+
+        return match ($type->getName()) {
+            'string', 'mixed' => $value,
+            'int' => filter_var($value, FILTER_VALIDATE_INT) === false ? null : (int) $value,
+            'float' => is_numeric($value) && is_finite((float) $value) ? (float) $value : null,
+            'bool' => match (strtolower($value)) {
+                '1', 'true' => true,
+                '0', 'false' => false,
+                default => null,
+            },
+            default => null,
+        };
+    }
+
+    /**
+     * Normalize a base path to `/` or a leading- and trailing-slash path.
+     *
+     * @param string $basePath Configured path prefix.
+     */
+    private static function normalizeBasePath(string $basePath): string
+    {
+        $basePath = '/' . trim($basePath, '/');
+
+        return $basePath === '/' ? '/' : $basePath . '/';
+    }
+
+    /**
+     * Send a 405 response and an `Allow` header when headers are still available.
+     *
+     * @param list<string> $allowedMethods Methods accepted by the requested action.
      */
     private function methodNotAllowed(array $allowedMethods): void
     {
@@ -160,7 +292,9 @@ class Application
     }
 
     /**
-     * Handle 404 Not Found directly without redirect loops.
+     * Dispatch the configured 404 action, or emit a plain not-found response.
+     *
+     * The response status is set directly; this method does not redirect.
      */
     private function notFound(): void
     {
@@ -168,21 +302,28 @@ class Application
             http_response_code(404);
         }
 
-        $errorControllerClass = '\\Application\\Controllers\\ErrorController';
+        $errorControllerClass = $this->controllerNamespace . 'ErrorController';
         if (
-            is_file(APP . 'Controllers/ErrorController.php')
-            && class_exists($errorControllerClass)
+            $this->isControllerClass($errorControllerClass)
         ) {
             $errorController = new $errorControllerClass();
-            $errorController->_404();
-            return;
+            if (method_exists($errorController, '_404')) {
+                $notFoundMethod = new ReflectionMethod($errorController, '_404');
+                if ($notFoundMethod->isPublic() && !$notFoundMethod->isStatic()) {
+                    $notFoundMethod->invoke($errorController);
+                    return;
+                }
+            }
         }
 
         echo '404 Not Found';
     }
 
     /**
-     * Split the URL in segments.
+     * Parse the request path into controller, action, and positional parameter segments.
+     *
+     * Query strings are ignored, the configured base path is removed, and invalid path segments
+     * mark the route as invalid so dispatch falls back to the 404 handler.
      */
     private function splitUrl(): void
     {
@@ -197,17 +338,44 @@ class Application
 
         if ($this->basePath !== '/') {
             $base = rtrim($this->basePath, '/');
-            if ($base !== '' && str_starts_with($path, $base)) {
-                $path = substr($path, strlen($base));
+            if ($path === $base || $path === $this->basePath) {
+                $path = '/';
+            } elseif (str_starts_with($path, $this->basePath)) {
+                $remainingPath = substr($path, strlen($this->basePath));
+                if (str_starts_with($remainingPath, '/')) {
+                    $this->url_controller = '__invalid__';
+                    $this->url_action = null;
+                    $this->url_params = [];
+                    return;
+                }
+                $path = $remainingPath;
             }
         }
 
         $url = trim($path, '/');
-        $url = filter_var($url, FILTER_SANITIZE_URL);
-        $segments = is_string($url) && $url !== '' ? explode('/', $url) : [];
+        if (str_contains($url, '//')) {
+            $this->url_controller = '__invalid__';
+            $this->url_action = null;
+            $this->url_params = [];
+            return;
+        }
+        $segments = $url !== '' ? explode('/', $url) : [];
 
-        $this->url_controller = (isset($segments[0]) && $segments[0] !== '') ? $segments[0] : null;
-        $this->url_action = (isset($segments[1]) && $segments[1] !== '')
+        foreach ($segments as $segment) {
+            if (
+                preg_match('/^[a-zA-Z0-9._~-]+$/', $segment) !== 1
+                || $segment === '.'
+                || $segment === '..'
+            ) {
+                $this->url_controller = '__invalid__';
+                $this->url_action = null;
+                $this->url_params = [];
+                return;
+            }
+        }
+
+        $this->url_controller = isset($segments[0]) ? $segments[0] : null;
+        $this->url_action = isset($segments[1])
             ? (is_numeric($segments[1]) ? '_' : '') . $segments[1]
             : null;
 
