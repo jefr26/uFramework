@@ -67,13 +67,14 @@ class View
         $viewData['url'] = defined('URL') ? URL : '/';
 
         $isDev = defined('ENVIRONMENT') && (ENVIRONMENT === 'development' || ENVIRONMENT === 'dev');
+        $isTesting = defined('ENVIRONMENT') && ENVIRONMENT === 'testing';
 
         // Load application views
         $loader = new FilesystemLoader(APP . 'Views');
         $twig = new Environment(
             $loader,
             [
-                'cache' => ROOT . 'cache',
+                'cache' => $isTesting ? false : ROOT . 'cache',
                 'debug' => $isDev,
                 'auto_reload' => $isDev,
                 'strict_variables' => true,

@@ -19,12 +19,35 @@ final class ApplicationTest extends TestCase
         $_SERVER['REQUEST_URI'] = '/';
         $_SERVER['REQUEST_METHOD'] = 'GET';
 
-        ob_start();
-        (new Application())->start_app();
-        $output = (string) ob_get_clean();
+        $output = $this->captureOutput(static fn () => (new Application())->start_app());
 
         $this->assertStringContainsString('Hello World!', $output);
         $this->assertStringContainsString('uFramework', $output);
+    }
+
+    public function testDefaultRouteDoesNotExposeSessionOrServerData(): void
+    {
+        $originalSession = $_SESSION ?? [];
+        $originalHost = $_SERVER['HTTP_HOST'] ?? null;
+        $_SESSION = ['sensitive_session_marker' => 'session-secret-marker'];
+        $_SERVER['HTTP_HOST'] = 'server-secret-marker.example';
+        $_SERVER['REQUEST_URI'] = '/';
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+
+        try {
+            $output = $this->captureOutput(static fn () => (new Application())->start_app());
+
+            $this->assertStringContainsString('Hello World!', $output);
+            $this->assertStringNotContainsString('session-secret-marker', $output);
+            $this->assertStringNotContainsString('server-secret-marker.example', $output);
+        } finally {
+            $_SESSION = $originalSession;
+            if ($originalHost === null) {
+                unset($_SERVER['HTTP_HOST']);
+            } else {
+                $_SERVER['HTTP_HOST'] = $originalHost;
+            }
+        }
     }
 
     public function testDefaultRouteStartsSessionBeforeReadingItAndPreservesValues(): void
@@ -36,17 +59,13 @@ final class ApplicationTest extends TestCase
             $_SERVER['REQUEST_URI'] = '/';
             $_SERVER['REQUEST_METHOD'] = 'GET';
 
-            ob_start();
-            (new Application())->start_app();
-            $output = (string) ob_get_clean();
+            $output = $this->captureOutput(static fn () => (new Application())->start_app());
 
             $this->assertStringContainsString('Hello World!', $output);
 
             $_SESSION['existing_value'] = 'preserved';
 
-            ob_start();
-            (new Application())->start_app();
-            ob_get_clean();
+            $this->captureOutput(static fn () => (new Application())->start_app());
 
             $this->assertSame('preserved', $_SESSION['existing_value']);
         } finally {
@@ -59,9 +78,7 @@ final class ApplicationTest extends TestCase
         $_SERVER['REQUEST_URI'] = '/default/index?foo=bar&baz=1';
         $_SERVER['REQUEST_METHOD'] = 'GET';
 
-        ob_start();
-        (new Application())->start_app();
-        $output = (string) ob_get_clean();
+        $output = $this->captureOutput(static fn () => (new Application())->start_app());
 
         $this->assertStringContainsString('Hello World!', $output);
     }
@@ -184,5 +201,26 @@ final class ApplicationTest extends TestCase
         $output = (string) ob_get_clean();
 
         $this->assertStringContainsString('404 - Page Not Found', $output);
+    }
+
+    private function captureOutput(callable $callback): string
+    {
+        $initialBufferLevel = ob_get_level();
+        ob_start();
+
+        try {
+            $callback();
+            $this->assertSame(
+                $initialBufferLevel + 1,
+                ob_get_level(),
+                'The tested code must not leave output buffers open.'
+            );
+
+            return (string) ob_get_contents();
+        } finally {
+            while (ob_get_level() > $initialBufferLevel) {
+                ob_end_clean();
+            }
+        }
     }
 }

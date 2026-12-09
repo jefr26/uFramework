@@ -29,8 +29,6 @@ class DefaultController extends Controller
         $this->view('home/index', [
             'heading' => 'Hello World!',
             'php_version' => PHP_VERSION,
-            'server' => $_SERVER,
-            'session' => $_SESSION,
         ]);
     }
 }
