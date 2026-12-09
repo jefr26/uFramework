@@ -85,6 +85,10 @@ if (ENVIRONMENT === 'development' || ENVIRONMENT === 'dev') {
 } else {
     error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED);
     ini_set('display_errors', '0');
+    ini_set('display_startup_errors', '0');
+    ini_set('log_errors', '1');
+    // Keep function arguments (passwords, tokens) out of logged stack traces.
+    ini_set('zend.exception_ignore_args', '1');
     \set_exception_handler(static function (\Throwable $e): void {
         error_log((string) $e);
         if (!headers_sent()) {

@@ -18,8 +18,10 @@ final class SessionTest extends TestCase
     protected function tearDown(): void
     {
         Session::destroy();
-        unset($_ENV['SESSION_IDLE_TIMEOUT'], $_SERVER['SESSION_IDLE_TIMEOUT']);
-        putenv('SESSION_IDLE_TIMEOUT');
+        foreach (['SESSION_IDLE_TIMEOUT', 'SESSION_ABSOLUTE_TIMEOUT'] as $key) {
+            unset($_ENV[$key], $_SERVER[$key]);
+            putenv($key);
+        }
     }
 
     public function testSessionAccessorsAndDestroy(): void
@@ -49,5 +51,29 @@ final class SessionTest extends TestCase
         Session::start();
 
         $this->assertNull(Session::get('user_id'));
+    }
+
+    public function testActiveSessionExpiresAfterAbsoluteLifetime(): void
+    {
+        $_ENV['SESSION_ABSOLUTE_TIMEOUT'] = '3600';
+        Session::set('user_id', 17);
+        $_SESSION['_uframework_created_at'] = time() - 3601;
+        $_SESSION['_uframework_last_activity'] = time();
+
+        Session::start();
+
+        $this->assertNull(Session::get('user_id'));
+        $this->assertGreaterThanOrEqual(time() - 1, $_SESSION['_uframework_created_at']);
+    }
+
+    public function testSessionWithinAbsoluteLifetimeKeepsData(): void
+    {
+        $_ENV['SESSION_ABSOLUTE_TIMEOUT'] = '3600';
+        Session::set('user_id', 17);
+        $_SESSION['_uframework_created_at'] = time() - 3000;
+
+        Session::start();
+
+        $this->assertSame(17, Session::get('user_id'));
     }
 }

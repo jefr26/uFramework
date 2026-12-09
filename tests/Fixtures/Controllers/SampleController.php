@@ -6,6 +6,7 @@ namespace Tests\Fixtures\Controllers;
 
 use Core\Controller;
 use Core\HttpMethod;
+use Core\SkipCsrf;
 
 final class SampleController extends Controller
 {
@@ -31,6 +32,21 @@ final class SampleController extends Controller
     public function untyped(): void
     {
         echo 'untyped';
+    }
+
+    /** State-changing action protected by the router's automatic CSRF check; echoes `stored`. */
+    #[HttpMethod(['POST', 'PUT', 'PATCH', 'DELETE'])]
+    public function store(): void
+    {
+        echo 'stored';
+    }
+
+    /** POST action exempted from the automatic CSRF check via `#[SkipCsrf]`; echoes `webhook`. */
+    #[HttpMethod(['POST'])]
+    #[SkipCsrf]
+    public function webhook(): void
+    {
+        echo 'webhook';
     }
 
     public function unannotated(): void

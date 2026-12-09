@@ -67,6 +67,27 @@ final class Csrf
     }
 
     /**
+     * Read the submitted CSRF token from the current request.
+     *
+     * The `_token` POST field takes precedence over the `X-CSRF-Token` header. Non-string values
+     * (for example, `_token[]` arrays) are ignored. The value is returned unverified; pass it to
+     * `verify()` to compare it with the session token.
+     *
+     * @return string|null The first string candidate found, or `null` when none is present.
+     */
+    public static function fromRequest(): ?string
+    {
+        $postToken = $_POST['_token'] ?? null;
+        if (is_string($postToken)) {
+            return $postToken;
+        }
+
+        $headerToken = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? null;
+
+        return is_string($headerToken) ? $headerToken : null;
+    }
+
+    /**
      * Ensure the session helper has initialized the request session.
      */
     private static function ensureSession(): void

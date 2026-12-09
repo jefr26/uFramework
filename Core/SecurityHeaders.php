@@ -9,6 +9,14 @@ namespace Core;
  */
 final class SecurityHeaders
 {
+    /**
+     * `Permissions-Policy` header value sent with every response.
+     *
+     * Each listed browser feature is disabled for this origin and all embedded frames.
+     */
+    public const string PERMISSIONS_POLICY = 'accelerometer=(), camera=(), geolocation=(), gyroscope=(), '
+        . 'magnetometer=(), microphone=(), payment=(), usb=()';
+
     private static ?string $nonce = null;
 
     /**
@@ -24,6 +32,11 @@ final class SecurityHeaders
 
     /**
      * Build the Content Security Policy header value, including the current style nonce.
+     *
+     * Scripts and other resources are limited to the same origin, inline styles require the nonce,
+     * and `frame-ancestors 'none'` prevents any site, including this one, from framing the page.
+     *
+     * @return string Semicolon-separated CSP directives.
      */
     public static function contentSecurityPolicy(): string
     {
@@ -31,7 +44,7 @@ final class SecurityHeaders
             "default-src 'self'",
             "base-uri 'self'",
             "form-action 'self'",
-            "frame-ancestors 'self'",
+            "frame-ancestors 'none'",
             "object-src 'none'",
             "script-src 'self'",
             "style-src 'self' 'nonce-" . self::nonce() . "'",
@@ -42,6 +55,9 @@ final class SecurityHeaders
     /**
      * Send the framework's security headers when response headers are still available.
      *
+     * Removes `X-Powered-By` and sends `X-Content-Type-Options`, `X-Frame-Options: DENY`,
+     * `Referrer-Policy`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`,
+     * `Content-Security-Policy`, and `Permissions-Policy` (see `PERMISSIONS_POLICY`).
      * HSTS is sent only when `$isHttps` is true; this method does nothing in CLI mode.
      *
      * @param bool $isHttps Whether the canonical request is HTTPS.
@@ -54,11 +70,12 @@ final class SecurityHeaders
 
         header_remove('X-Powered-By');
         header('X-Content-Type-Options: nosniff');
-        header('X-Frame-Options: SAMEORIGIN');
+        header('X-Frame-Options: DENY');
         header('Referrer-Policy: strict-origin-when-cross-origin');
         header('Cross-Origin-Opener-Policy: same-origin');
+        header('Cross-Origin-Resource-Policy: same-origin');
         header('Content-Security-Policy: ' . self::contentSecurityPolicy());
-        header('Permissions-Policy: geolocation=(), microphone=(), camera=()');
+        header('Permissions-Policy: ' . self::PERMISSIONS_POLICY);
         if ($isHttps) {
             header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
         }
